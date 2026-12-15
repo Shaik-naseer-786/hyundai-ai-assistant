@@ -1,0 +1,22 @@
+# Local PostgreSQL for development: `docker compose up -d`
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: hyundai-ai-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: hyundai
+      POSTGRES_PASSWORD: hyundai_dev
+      POSTGRES_DB: hyundai_ai
+    ports:
+      - "5434:5432" # host port 5434 avoids clashing with other local Postgres instances
+    volumes:
+      - hyundai_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hyundai -d hyundai_ai"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  hyundai_pgdata:
