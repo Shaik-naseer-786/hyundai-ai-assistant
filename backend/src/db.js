@@ -87,7 +87,7 @@ CREATE INDEX IF NOT EXISTS messages_user_idx ON messages(user_id, created_at);
 export async function initDb() {
   if (!config.databaseUrl) {
     throw new Error(
-      'DATABASE_URL is not set. Add it to backend/.env, e.g. postgres://postgres:YOUR_PASSWORD@localhost:5432/hyundai_ai'
+      'DATABASE_URL is not set. Add it to backend/.env, e.g. postgresql://USER:PASSWORD@HOST/DBNAME?sslmode=require (get one free at neon.tech)'
     );
   }
   await ensureDatabase(config.databaseUrl);

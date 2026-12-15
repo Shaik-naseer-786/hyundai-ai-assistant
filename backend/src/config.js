@@ -3,7 +3,7 @@ dotenv.config();
 
 export const config = {
   port: Number(process.env.PORT) || 5000,
-  // e.g. postgres://postgres:PASSWORD@localhost:5432/hyundai_ai
+  // e.g. postgresql://USER:PASSWORD@HOST/DBNAME?sslmode=require
   databaseUrl: process.env.DATABASE_URL || '',
   pgSsl: process.env.PGSSL === 'true',
   jwtSecret: process.env.JWT_SECRET || 'dev-only-secret-change-me',

@@ -27,7 +27,7 @@ Free Render services sleep when idle, so the first request after a pause can tak
 
 ## Run locally
 
-You need Node.js 18+, a PostgreSQL database (a free Neon database or local Docker both work) and a Gemini API key from [Google AI Studio](https://aistudio.google.com/app/apikey).
+You need Node.js 18+, a free PostgreSQL database from [Neon](https://neon.tech) and a Gemini API key from [Google AI Studio](https://aistudio.google.com/app/apikey).
 
 ```bash
 git clone https://github.com/Shaik-naseer-786/hyundai-ai-assistant.git
@@ -35,7 +35,6 @@ cd hyundai-ai-assistant
 npm run install:all
 
 cp backend/.env.example backend/.env    # fill in DATABASE_URL, JWT_SECRET, GEMINI_API_KEY
-# optional local database: docker compose up -d
 
 # terminal 1: backend  (http://localhost:5000)
 cd backend && npm run dev
