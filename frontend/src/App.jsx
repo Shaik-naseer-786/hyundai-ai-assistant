@@ -1,9 +1,10 @@
 import { useEffect, useState, useCallback } from 'react';
-import { api, getToken, setToken, setUnauthorizedHandler } from './api.js';
+import { api, getToken, setToken, setUnauthorizedHandler, setAiProblemHandler } from './api.js';
 import AuthPage from './components/AuthPage.jsx';
 import Documents from './components/Documents.jsx';
 import Chat from './components/Chat.jsx';
 import Settings from './components/Settings.jsx';
+import KeyProblem from './components/KeyProblem.jsx';
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -13,6 +14,7 @@ export default function App() {
   const [panelOpen, setPanelOpen] = useState(false);
   const [settings, setSettings] = useState(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [aiProblem, setAiProblem] = useState(null);
 
   const logout = useCallback(() => {
     setToken(null);
@@ -23,6 +25,7 @@ export default function App() {
 
   useEffect(() => {
     setUnauthorizedHandler(logout);
+    setAiProblemHandler(setAiProblem);
     if (!getToken()) return;
     api
       .me()
@@ -91,11 +94,21 @@ export default function App() {
           <Chat docs={docs} readyCount={readyCount} openDocs={() => setPanelOpen(true)} aiReady={settings ? settings.aiReady : true} openSettings={() => setSettingsOpen(true)} />
         </main>
       </div>
+      {aiProblem && (
+        <KeyProblem
+          problem={aiProblem}
+          onClose={() => setAiProblem(null)}
+          onAddKey={() => (setAiProblem(null), setSettingsOpen(true))}
+        />
+      )}
       {settingsOpen && (
         <Settings
           initial={settings}
           onClose={() => setSettingsOpen(false)}
-          onChange={(s) => setSettings(s)}
+          onChange={(s) => {
+            setSettings(s);
+            if (s.reindexing) loadDocs();
+          }}
         />
       )}
     </div>

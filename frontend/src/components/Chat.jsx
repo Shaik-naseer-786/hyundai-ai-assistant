@@ -36,7 +36,14 @@ function Sources({ sources }) {
 }
 
 function Bubble({ m }) {
+  const [copied, setCopied] = useState(false);
   if (m.role === 'user') return <div className="msg user"><div className="bubble">{m.content}</div></div>;
+  const copy = () => {
+    navigator.clipboard?.writeText(m.content).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
+  };
   return (
     <div className="msg bot">
       <span className="avatar">H</span>
@@ -45,7 +52,10 @@ function Bubble({ m }) {
           <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown>
         </div>
         <Sources sources={m.sources} />
-        {m.model && <div className="model-tag">Answered by {m.model}</div>}
+        <div className="msg-foot">
+          <button className="link-quiet" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>
+          {m.model && <span className="model-tag">Answered by {m.model}</span>}
+        </div>
       </div>
     </div>
   );
@@ -57,6 +67,7 @@ export default function Chat({ readyCount, openDocs, aiReady, openSettings }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const endRef = useRef(null);
+  const taRef = useRef(null);
 
   useEffect(() => {
     api.history().then((d) => setMessages(d.messages)).catch(() => {});
@@ -66,17 +77,29 @@ export default function Chat({ readyCount, openDocs, aiReady, openSettings }) {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages, busy]);
 
+  // grow the textarea with its content, like ChatGPT
+  useEffect(() => {
+    const t = taRef.current;
+    if (!t) return;
+    t.style.height = 'auto';
+    t.style.height = `${Math.min(t.scrollHeight, 180)}px`;
+  }, [input]);
+
   async function send(text) {
     const q = (text ?? input).trim();
     if (!q || busy) return;
     setError('');
     setInput('');
-    setMessages((m) => [...m, { id: `tmp-${Date.now()}`, role: 'user', content: q }]);
+    const tmpId = `tmp-${Date.now()}`;
+    setMessages((m) => [...m, { id: tmpId, role: 'user', content: q }]);
     setBusy(true);
     try {
       const { message } = await api.ask(q);
       setMessages((m) => [...m, message]);
     } catch (e) {
+      // keep the app usable: take the unsent question back into the box so nothing is lost
+      setMessages((m) => m.filter((x) => x.id !== tmpId));
+      setInput(q);
       setError(e.message);
     } finally {
       setBusy(false);
@@ -126,28 +149,34 @@ export default function Chat({ readyCount, openDocs, aiReady, openSettings }) {
             <div className="bubble typing"><i /><i /><i /></div>
           </div>
         )}
-        {error && <div className="alert" role="alert">{error}</div>}
+        {error && <div className="notice inline" role="alert">{error}</div>}
         <div ref={endRef} />
       </div>
 
       <form className="composer" onSubmit={(e) => (e.preventDefault(), send())}>
-        {messages.length > 0 && (
-          <button type="button" className="btn ghost small" onClick={clear}>Clear</button>
-        )}
-        <textarea
-          rows={1}
-          value={input}
-          placeholder={readyCount ? 'Ask about a Hyundai model…' : 'Upload a brochure first'}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              send();
-            }
-          }}
-          disabled={busy}
-        />
-        <button className="btn primary" disabled={busy || !input.trim()}>Send</button>
+        <div className="composer-box">
+          <textarea
+            ref={taRef}
+            rows={1}
+            value={input}
+            placeholder={readyCount ? 'Ask about a Hyundai model…' : 'Upload a brochure first'}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                send();
+              }
+            }}
+            disabled={busy}
+          />
+          <button className="send" disabled={busy || !input.trim()} aria-label="Send">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
+          </button>
+        </div>
+        <div className="composer-foot">
+          {messages.length > 0 && <button type="button" className="link-quiet" onClick={clear}>Clear conversation</button>}
+          <span>Answers come only from the uploaded brochures and may contain errors.</span>
+        </div>
       </form>
     </section>
   );

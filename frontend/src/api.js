@@ -8,6 +8,11 @@ export const setToken = (t) => (t ? localStorage.setItem(TOKEN_KEY, t) : localSt
 let onUnauthorized = () => {};
 export const setUnauthorizedHandler = (fn) => (onUnauthorized = fn);
 
+// Called when the AI key/quota is the problem, so the app can show one clear popup instead of a raw error.
+const POPUP_CODES = ['SERVER_QUOTA', 'USER_QUOTA', 'BAD_KEY', 'NO_KEY'];
+let onAiProblem = () => {};
+export const setAiProblemHandler = (fn) => (onAiProblem = fn);
+
 async function request(path, { method = 'GET', body, form } = {}) {
   const headers = {};
   const token = getToken();
@@ -22,7 +27,12 @@ async function request(path, { method = 'GET', body, form } = {}) {
   }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && token && !path.startsWith('/auth/login')) onUnauthorized();
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (!res.ok) {
+    const err = new Error(data.error || `Request failed (${res.status})`);
+    err.code = data.code;
+    if (POPUP_CODES.includes(data.code)) onAiProblem({ code: data.code, message: err.message });
+    throw err;
+  }
   return data;
 }
 

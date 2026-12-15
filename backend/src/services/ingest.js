@@ -3,8 +3,8 @@ import path from 'path';
 import { config } from '../config.js';
 import pdfParse from 'pdf-parse/lib/pdf-parse.js';
 import { query, withTransaction } from '../db.js';
-import { embed } from './llm.js';
-import { resolveAI, problemOf } from './ai.js';
+import { embed, embedId } from './llm.js';
+import { resolveAI, problemOf, friendlyAiError } from './ai.js';
 
 // Hyundai models we recognise. Longer / more specific names first.
 export const KNOWN_MODELS = [
@@ -110,11 +110,17 @@ export async function processDocument(docId, userModelOverride) {
     }
     const model = userModelOverride || detectDocumentModel(doc.name, pages);
     const chunks = pages.flatMap((p, i) => chunkPage(p, i + 1));
-    const vectors = await embed(
+    let vectors;
+    try {
+      vectors = await embed(
       chunks.map((c) => `Hyundai ${model} brochure, page ${c.page}:\n${c.text}`),
-      'doc',
-      ai
-    );
+        'doc',
+        ai
+      );
+    } catch (e) {
+      e.__ai = ai;
+      throw e;
+    }
     await withTransaction(async (db) => {
       await db.query('DELETE FROM chunks WHERE document_id = $1', [doc.id]);
       for (let i = 0; i < chunks.length; i += 100) {
@@ -131,13 +137,14 @@ export async function processDocument(docId, userModelOverride) {
         );
       }
       await db.query(
-        `UPDATE documents SET vehicle_model=$2, pages=$3, chunk_count=$4, status='ready', error='' WHERE id=$1`,
-        [doc.id, model, pages.length, chunks.length]
+        `UPDATE documents SET vehicle_model=$2, pages=$3, chunk_count=$4, status='ready', error='', embed_id=$5 WHERE id=$1`,
+        [doc.id, model, pages.length, chunks.length, embedId(ai)]
       );
     });
   } catch (err) {
     console.error('Processing failed:', err.message);
-    await query(`UPDATE documents SET status='failed', error=$2 WHERE id=$1`, [docId, err.message.slice(0, 300)]).catch(() => {});
+    const shown = err.status ? friendlyAiError(err, err.__ai).message : err.message;
+    await query(`UPDATE documents SET status='failed', error=$2 WHERE id=$1`, [docId, shown.slice(0, 300)]).catch(() => {});
   }
 }
 
@@ -145,4 +152,22 @@ export async function processDocument(docId, userModelOverride) {
 let queue = Promise.resolve();
 export function enqueueProcessing(docId, userModelOverride) {
   queue = queue.then(() => processDocument(docId, userModelOverride)).catch(() => {});
+}
+
+/**
+ * Brochures are embedded once, in one "vector space" (provider + embedding model). Changing only the API key keeps the
+ * same space, so nothing is redone. Switching provider (e.g. Gemini -> OpenAI) means old vectors cannot be compared with
+ * new questions, so those documents are re-indexed automatically in the background from the PDF stored in the database.
+ * Returns how many documents were queued.
+ */
+export async function reindexStale(userId, ai, { all = false } = {}) {
+  const { rows } = await query(
+    `SELECT id FROM documents WHERE user_id = $1 AND status = 'ready' ${all ? '' : 'AND embed_id IS NOT NULL AND embed_id <> $2'}`,
+    all ? [userId] : [userId, embedId(ai)]
+  );
+  for (const r of rows) {
+    await query(`UPDATE documents SET status='processing', error='' WHERE id=$1`, [r.id]);
+    enqueueProcessing(r.id);
+  }
+  return rows.length;
 }

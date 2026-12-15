@@ -14,15 +14,23 @@ const embedModel = (ai) =>
   ai.embedModel ||
   { openai: 'text-embedding-3-small', ollama: 'nomic-embed-text', gemini: 'gemini-embedding-001' }[ai.embedProvider];
 
+/** Identifies the vector space a document was indexed in. Same provider+model = vectors are interchangeable, whatever the API key. */
+export const embedId = (ai) => `${ai.embedProvider}:${embedModel(ai)}`;
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function postJson(url, headers, body, label) {
+// opts.attempts / opts.maxWait / opts.timeout: chat uses short limits so a user never waits minutes;
+// background indexing keeps the patient defaults.
+async function postJson(url, headers, body, label, opts = {}) {
+  const attempts = opts.attempts || 5;
+  const maxWait = opts.maxWait || 65000;
   let lastErr;
-  for (let attempt = 0; attempt < 5; attempt++) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(opts.timeout || 120000),
     });
     if (res.ok) return res.json();
     const text = await res.text();
@@ -36,7 +44,8 @@ async function postJson(url, headers, body, label) {
     // honour the server's "retry in Ns" hint when present (free-tier quotas reset per minute)
     const hint = text.match(/retry(?:Delay)?\D{0,12}(\d+(?:\.\d+)?)\s*s/i);
     const wait = hint ? Math.ceil(Number(hint[1]) * 1000) + 500 : 4000 * (attempt + 1);
-    await sleep(Math.min(wait, 65000));
+    if (attempt === attempts - 1) break;
+    await sleep(Math.min(wait, maxWait));
   }
   throw lastErr;
 }
@@ -44,9 +53,10 @@ async function postJson(url, headers, body, label) {
 /** Embed an array of texts. taskType: 'doc' | 'query'. `ai` = resolved AI settings (see services/ai.js). */
 export async function embed(texts, taskType = 'doc', ai = serverAI()) {
   if (!texts.length) return [];
+  const opts = taskType === 'query' ? { attempts: 2, maxWait: 12000, timeout: 60000 } : {};
   const out = [];
   if (ai.embedProvider === 'ollama') {
-    const data = await postJson(`${ai.ollamaUrl}/api/embed`, {}, { model: embedModel(ai), input: texts }, 'Ollama embeddings');
+    const data = await postJson(`${ai.ollamaUrl}/api/embed`, {}, { model: embedModel(ai), input: texts }, 'Ollama embeddings', opts);
     return data.embeddings;
   }
   if (ai.embedProvider === 'openai') {
@@ -55,7 +65,8 @@ export async function embed(texts, taskType = 'doc', ai = serverAI()) {
         `${OPENAI}/embeddings`,
         { Authorization: `Bearer ${ai.openaiKey}` },
         { model: embedModel(ai), input: texts.slice(i, i + 64) },
-        'OpenAI embeddings'
+        'OpenAI embeddings',
+        opts
       );
       out.push(...data.data.map((d) => d.embedding));
     }
@@ -76,7 +87,8 @@ export async function embed(texts, taskType = 'doc', ai = serverAI()) {
           outputDimensionality: 768,
         })),
       },
-      'Gemini embeddings'
+      'Gemini embeddings',
+      opts
     );
     out.push(...data.embeddings.map((e) => e.values));
   }
@@ -96,7 +108,8 @@ export async function chat(system, history, ai = serverAI()) {
         options: { temperature: 0.1, num_ctx: 8192 },
         messages: [{ role: 'system', content: system }, ...history],
       },
-      'Ollama chat'
+      'Ollama chat',
+      { attempts: 2, maxWait: 12000, timeout: 90000 }
     );
     return { text: data.message?.content || '', model: `ollama/${chatModel(ai)}` };
   }
@@ -109,7 +122,8 @@ export async function chat(system, history, ai = serverAI()) {
         temperature: 0.1,
         messages: [{ role: 'system', content: system }, ...history],
       },
-      'OpenAI chat'
+      'OpenAI chat',
+      { attempts: 2, maxWait: 12000, timeout: 90000 }
     );
     return { text: data.choices[0].message.content, model: `openai/${data.model || chatModel(ai)}` };
   }
@@ -129,7 +143,7 @@ export async function chat(system, history, ai = serverAI()) {
   let lastErr;
   for (const model of candidates) {
     try {
-      data = await postJson(`${GEMINI}/models/${model}:generateContent`, { 'x-goog-api-key': ai.geminiKey }, body, 'Gemini chat');
+      data = await postJson(`${GEMINI}/models/${model}:generateContent`, { 'x-goog-api-key': ai.geminiKey }, body, 'Gemini chat', { attempts: 2, maxWait: 12000, timeout: 90000 });
       workingGeminiModel = model;
       usedModel = data.modelVersion || model;
       break;

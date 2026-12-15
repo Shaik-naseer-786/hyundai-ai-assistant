@@ -26,7 +26,11 @@ export default function Settings({ initial, onClose, onChange }) {
       setState(s);
       onChange(s);
       setApiKey('');
-      setOk('Saved. Your key was verified and stored encrypted.');
+      setOk(
+        s.reindexing
+          ? `Saved. Because the provider changed, ${s.reindexing} brochure(s) are being re-indexed automatically. No need to upload again.`
+          : 'Saved. Your key was verified and stored encrypted. Your uploaded brochures keep working as they are.'
+      );
     } catch (err) {
       setError(err.message);
     } finally {
@@ -43,7 +47,7 @@ export default function Settings({ initial, onClose, onChange }) {
       const s = await api.removeKey();
       setState(s);
       onChange(s);
-      setOk('Key removed.');
+      setOk(s.reindexing ? `Key removed. ${s.reindexing} brochure(s) are being re-indexed automatically.` : 'Key removed.');
     } catch (err) {
       setError(err.message);
     } finally {

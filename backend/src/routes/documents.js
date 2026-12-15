@@ -56,7 +56,7 @@ router.get('/', async (req, res, next) => {
 router.post('/', upload.array('files', 10), async (req, res, next) => {
   try {
     const problem = problemOf(await resolveAI(req.userId));
-    if (problem) return res.status(503).json({ error: problem });
+    if (problem) return res.status(503).json({ error: problem, code: 'NO_KEY' });
     if (!req.files?.length) return res.status(400).json({ error: 'Choose at least one PDF file.' });
     const modelOverride = KNOWN_MODELS.find((m) => m.toLowerCase() === String(req.body.vehicleModel || '').toLowerCase());
     const created = [];

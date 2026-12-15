@@ -29,9 +29,11 @@ CREATE TABLE IF NOT EXISTS documents (
   status        text NOT NULL DEFAULT 'processing' CHECK (status IN ('processing','ready','failed')),
   error         text NOT NULL DEFAULT '',
   file_data     bytea,  -- the original PDF itself, stored in the database
+  embed_id      text,   -- provider:model used to embed this document's chunks
   created_at    timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE documents ADD COLUMN IF NOT EXISTS file_data bytea; -- for databases created before this column existed
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS embed_id text;  -- provider:model used to embed this document's chunks
 CREATE INDEX IF NOT EXISTS documents_user_idx ON documents(user_id, created_at DESC);
 
 -- Brochure text split into chunks, with the embedding vector used for retrieval (RAG).

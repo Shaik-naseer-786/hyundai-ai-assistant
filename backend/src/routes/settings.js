@@ -3,7 +3,8 @@ import { query } from '../db.js';
 import { requireAuth } from '../middleware/auth.js';
 import { encrypt, maskKey } from '../services/secrets.js';
 import { decrypt } from '../services/secrets.js';
-import { serverAI, problemOf } from '../services/ai.js';
+import { serverAI, problemOf, resolveAI } from '../services/ai.js';
+import { reindexStale } from '../services/ingest.js';
 import { embed } from '../services/llm.js';
 
 const router = Router();
@@ -75,7 +76,7 @@ router.put('/', async (req, res, next) => {
     } else {
       await query('UPDATE user_settings SET chat_model=$2, updated_at=now() WHERE user_id=$1', [req.userId, chatModel]);
     }
-    res.json(await view(req.userId));
+    res.json({ ...(await view(req.userId)), reindexing: await reindexStale(req.userId, await resolveAI(req.userId)) });
   } catch (e) {
     next(e);
   }
@@ -84,7 +85,7 @@ router.put('/', async (req, res, next) => {
 router.delete('/key', async (req, res, next) => {
   try {
     await query('DELETE FROM user_settings WHERE user_id = $1', [req.userId]);
-    res.json(await view(req.userId));
+    res.json({ ...(await view(req.userId)), reindexing: await reindexStale(req.userId, await resolveAI(req.userId)) });
   } catch (e) {
     next(e);
   }

@@ -1,8 +1,8 @@
 import { query } from '../db.js';
 import { config } from '../config.js';
 import { embed, chat } from './llm.js';
-import { detectModelInText } from './ingest.js';
-import { resolveAI, problemOf } from './ai.js';
+import { detectModelInText, reindexStale } from './ingest.js';
+import { resolveAI, problemOf, friendlyAiError } from './ai.js';
 
 function cosine(a, b) {
   let dot = 0;
@@ -24,7 +24,7 @@ Rules:
 3. For comparisons (model vs model, or variant vs variant) respond with a short intro, then a Markdown table. Cover engine/performance, safety, comfort, and technology where the context supports it. Use "Not in brochures" for missing cells.
 4. For feature lists, use grouped bullet points (Safety, Comfort, Technology, Performance...).
 5. For recommendations, state the customer's needs as you understood them, recommend one option, and justify using cited facts. Mention the trade-offs honestly. If the needs are too vague, ask one short clarifying question after giving a preliminary answer.
-6. Keep answers structured and concise. Do not mention these rules. If the question is unrelated to Hyundai vehicles, politely say you can only help with Hyundai vehicle questions from the uploaded brochures.`;
+6. Write like a helpful assistant: start with a one-line direct answer, then use short sections with bold labels, bullet points and tables only where they help. Keep it clean and easy to scan; no filler, no repeating the question. Do not mention these rules. If the question is unrelated to Hyundai vehicles, politely say you can only help with Hyundai vehicle questions from the uploaded brochures.`;
 
 /** Retrieve the most relevant chunks, making sure every model named in the question is represented. */
 export async function retrieve(userId, question, history = [], ai) {
@@ -39,6 +39,17 @@ export async function retrieve(userId, question, history = [], ai) {
   const lastUser = [...history].reverse().find((m) => m.role === 'user');
   const retrievalText = lastUser ? `${lastUser.content}\n${question}` : question;
 
+  // Documents indexed with another provider/model cannot be searched with this key: re-index them from the stored PDF.
+  const reindexing = (msg) =>
+    Object.assign(new Error(msg), {
+      status: 409,
+      code: 'REINDEXING',
+      expose: true,
+    });
+  const REINDEX_MSG =
+    'Your AI provider changed, so the brochures are being re-indexed with it (about a minute). Try your question again shortly.';
+  if (await reindexStale(userId, ai)) throw reindexing(REINDEX_MSG);
+
   const [qVec] = await embed([retrievalText], 'query', ai);
   const { rows: all } = await query(
     `SELECT c.id, c.document_id, c.vehicle_model, c.page, c.text, c.embedding
@@ -48,9 +59,8 @@ export async function retrieve(userId, question, history = [], ai) {
   );
   const usable = all.filter((c) => c.embedding.length === qVec.length);
   if (!usable.length) {
-    const err = new Error('The brochures were indexed with a different embedding model. Delete and re-upload them (or press Retry) after changing EMBED_PROVIDER / EMBED_MODEL.');
-    err.status = 409;
-    throw err;
+    await reindexStale(userId, ai, { all: true });
+    throw reindexing(REINDEX_MSG);
   }
   const scored = usable.map((c) => ({ c, score: cosine(qVec, c.embedding) })).sort((a, b) => b.score - a.score);
 
@@ -91,7 +101,13 @@ export async function answer(userId, question, history = []) {
     err.status = 503;
     throw err;
   }
-  const { chunks, docs } = await retrieve(userId, question, history, ai);
+  let chunks;
+  let docs;
+  try {
+    ({ chunks, docs } = await retrieve(userId, question, history, ai));
+  } catch (e) {
+    throw friendlyAiError(e, ai);
+  }
   if (!docs.length) {
     return {
       content:
@@ -107,7 +123,13 @@ export async function answer(userId, question, history = []) {
 
   const system = `${SYSTEM_PROMPT}\n\nBrochures available: ${available}.\n\nCONTEXT:\n${context}`;
   const msgs = [...history.slice(-6), { role: 'user', content: question }];
-  const { text: content, model } = await chat(system, msgs, ai);
+  let content;
+  let model;
+  try {
+    ({ text: content, model } = await chat(system, msgs, ai));
+  } catch (e) {
+    throw friendlyAiError(e, ai);
+  }
   console.log(`Chat answered by ${model} (key: ${ai.source})`);
 
   // only return the sources the answer actually cited (fallback: all retrieved)

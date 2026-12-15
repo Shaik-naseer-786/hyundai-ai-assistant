@@ -44,3 +44,28 @@ export async function resolveAI(userId) {
     embedModel: '',
   };
 }
+
+/**
+ * Turn a provider failure into an error the UI can explain (never a raw stack or JSON blob).
+ * code: SERVER_QUOTA (shared demo key is out of quota), USER_QUOTA (the user's own key is),
+ *       BAD_KEY, AI_UNAVAILABLE.
+ */
+export function friendlyAiError(e, ai) {
+  const own = ai?.source === 'user';
+  const make = (status, code, message) => Object.assign(new Error(message), { status, code, expose: true });
+  if (e?.expose) return e;
+  if (e?.status === 429 || e?.daily) {
+    return own
+      ? make(429, 'USER_QUOTA', 'Your API key has reached its quota. Wait a little, or use a different key in Settings.')
+      : make(429, 'SERVER_QUOTA', 'The shared demo key has reached its free quota. Please add your own API key to continue.');
+  }
+  if ([400, 401, 403].includes(e?.status) && /api key|permission|credential|unauthor/i.test(e.message || '')) {
+    return own
+      ? make(400, 'BAD_KEY', 'Your API key was rejected by the provider. Check it in Settings.')
+      : make(503, 'SERVER_QUOTA', 'The shared demo key is not working right now. Please add your own API key to continue.');
+  }
+  if (e?.name === 'TimeoutError' || e?.name === 'AbortError' || /fetch failed|ECONN|ENOTFOUND|network/i.test(e?.message || '')) {
+    return make(503, 'AI_UNAVAILABLE', 'The AI service did not respond in time. Please try again in a moment.');
+  }
+  return e;
+}

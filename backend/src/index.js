@@ -15,7 +15,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 // CORS_ORIGIN = comma-separated frontend URLs (e.g. https://my-app.vercel.app). Unset = allow any origin.
 const allowed = (process.env.CORS_ORIGIN || '').split(',').map((o) => o.trim().replace(/\/$/, '')).filter(Boolean);
-app.use(cors(allowed.length ? { origin: allowed } : undefined));
+app.use(cors(allowed.length && !allowed.includes('*') ? { origin: allowed } : undefined));
 app.use(express.json({ limit: '1mb' }));
 
 app.get('/api/health', (_req, res) =>
@@ -37,7 +37,11 @@ if (fs.existsSync(frontendDist)) {
 app.use((err, _req, res, _next) => {
   console.error(err);
   const status = err.name === 'MulterError' ? 400 : err.status || 500;
-  res.status(status).json({ error: status === 500 ? 'Something went wrong. Please try again.' : err.message });
+  const safe = status !== 500 && (err.expose || status < 500 || err.name === 'MulterError');
+  res.status(status).json({
+    error: safe ? err.message : 'Something went wrong. Please try again.',
+    ...(typeof err.code === 'string' && err.expose ? { code: err.code } : {}),
+  });
 });
 
 initDb()

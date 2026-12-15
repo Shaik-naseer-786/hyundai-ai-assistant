@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS documents (
   created_at    timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE documents ADD COLUMN IF NOT EXISTS file_data bytea;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS embed_id text;
 CREATE INDEX IF NOT EXISTS documents_user_idx ON documents(user_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS chunks (
   id            bigserial PRIMARY KEY,

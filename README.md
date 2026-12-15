@@ -1,110 +1,124 @@
-# Hyundai Automotive Assistant (RAG)
+# Hyundai Automotive Assistant
 
-An AI consultant for Hyundai vehicles. Users sign in, upload official Hyundai PDF brochures, and chat with an assistant that answers **only from those brochures**: feature lists, variant differences, model comparisons and recommendations, with comparison tables and page-level source references. When the brochures do not contain an answer, it says so instead of guessing.
+A chat assistant for Hyundai vehicles. Sign in, upload official Hyundai PDF brochures, and ask questions. Answers come **only from the uploaded brochures**, with comparison tables and page-level sources. If the brochures do not contain the answer, the assistant says so instead of guessing.
+
+**Live demo:** https://hyundai-ai-assistant-beta.vercel.app
+
+## Where everything runs
+
+| Part | Service | Why |
+| --- | --- | --- |
+| Frontend (React) | **Vercel** | Free static hosting for the React build. |
+| Backend (Express API) | **Render** | A normal always-on Node server. Indexing runs in the background after an upload, which does not work on serverless hosts. |
+| Database (PostgreSQL) | **Neon** | Free PostgreSQL. Stores users, chat history, brochure text, embeddings **and the PDF files themselves**. |
+| AI | **Google Gemini** (default), OpenAI, or local Ollama | Chosen with environment variables. |
+
+Free Render services sleep when idle, so the first request after a pause can take about 30 seconds.
 
 ## Features
 
-| Requirement | How it is implemented |
-| --- | --- |
-| Authentication | Email + password, bcrypt-hashed, JWT sessions. Every `/api/documents` and `/api/chat` route requires a valid token; the UI shows only the login screen to signed-out users. |
-| Document management | Upload (drag & drop, multiple), view the PDF, delete, retry. Each document shows **name, vehicle model, upload date, size/pages and processing status** (Processing / Ready / Failed). |
-| PDF storage | The original PDF is saved in PostgreSQL (`bytea`), so it survives redeploys on hosts with an ephemeral disk. |
-| Automatic indexing | After upload the server extracts text per page, splits it into overlapping chunks, embeds them and stores vectors in PostgreSQL. The UI polls until the status becomes Ready. |
-| AI chat | Conversational UI with history, Markdown rendering (tables, lists), typing indicator, suggested questions. |
-| RAG | Query is embedded, cosine similarity runs over the user's chunks, top results (with per-model balancing for comparison questions) are passed to the LLM as numbered context `[S1]…`. |
-| Source references | Answers cite `[S#]`; a "Show sources" panel lists model, document, page and a snippet. |
-| No invented specs | The system prompt forbids guessing, requires "The uploaded brochures do not provide this information." for gaps, and tables use "Not in brochures" for missing cells. Temperature is 0.1. |
-
-## Architecture
-
-```
-React (Vite)  ──/api──▶  Express
-                           ├─ auth        JWT + bcrypt
-                           ├─ documents   multer upload → pdf-parse → chunk → embed → PostgreSQL
-                           └─ chat        embed query → cosine top-k → LLM (grounded prompt) → answer + sources
-PostgreSQL: users · documents · chunks (text + embedding real[]) · messages
-```
-
-- **Frontend:** React 18, Vite, `react-markdown` + GFM tables. Responsive (documents panel becomes a drawer on mobile).
-- **Backend:** Node.js, Express, `pg` (PostgreSQL). Tables are created automatically on start.
-- **AI:** Provider is chosen in `.env`: Google Gemini by default (`gemini-embedding-001` embeddings + `gemini-3.5-flash` chat (with automatic fallback to other Gemini models if one is retired)); OpenAI and local Ollama are supported via `LLM_PROVIDER` / `EMBED_PROVIDER` (Ollama only works on your own machine, so use Gemini or OpenAI for the deployed demo). Models can be overridden with `CHAT_MODEL` / `EMBED_MODEL`.
-- Embeddings are stored as `real[]` columns and cosine similarity is computed in the app over a user's chunks. This is fast for brochure-sized corpora and needs no extension, so it works on any PostgreSQL (local, Render, Neon, Supabase). `pgvector` would be the upgrade path for very large corpora.
+- Email and password sign-up and login.
+- Upload, view, delete and retry PDF brochures. Each shows name, vehicle model, upload date and status (Processing, Ready, Failed). Indexing starts automatically.
+- Chat with answers in Markdown (tables, lists), source references `[S1]`, and a "Show sources" panel with model, document, page and snippet.
+- Never invents specs: missing information is reported as not available.
+- **Bring your own key:** open **Settings** to save a Gemini or OpenAI key (stored encrypted, never shown again).
+- **Quota popup:** if the shared demo key runs out of quota, a popup asks the user to add their own key. The app keeps working and nothing crashes.
+- **Changing the key is safe:** brochures stay indexed. Only switching to a different AI provider triggers an automatic re-index from the stored PDF (no re-upload needed).
 
 ## Run locally
 
-Prerequisites: Node.js 18+, PostgreSQL 13+ running locally, a Gemini API key ([Google AI Studio](https://aistudio.google.com/app/apikey), free tier available).
+You need Node.js 18+, a PostgreSQL database (a free Neon database or local Docker both work) and a Gemini API key from [Google AI Studio](https://aistudio.google.com/app/apikey).
 
 ```bash
-git clone <this repo>
+git clone https://github.com/Shaik-naseer-786/hyundai-ai-assistant.git
 cd hyundai-ai-assistant
-npm run install:all   # or: cd backend && npm install; cd ../frontend && npm install
+npm run install:all
 
-cp backend/.env.example backend/.env     # then fill in DATABASE_URL, GEMINI_API_KEY and JWT_SECRET
-docker compose up -d                    # optional: local PostgreSQL (port 5434)
+cp backend/.env.example backend/.env    # fill in DATABASE_URL, JWT_SECRET, GEMINI_API_KEY
+# optional local database: docker compose up -d
 
-# terminal 1: backend  → http://localhost:5000
+# terminal 1: backend  (http://localhost:5000)
 cd backend && npm run dev
-# terminal 2: frontend → http://localhost:5173
+
+# terminal 2: frontend (http://localhost:5173)
 cd frontend && npm run dev
 ```
 
-The `hyundai_ai` database and all tables are created automatically on first start (the Postgres user needs permission to create databases locally).
+Tables are created automatically on the first backend start (`backend/db/schema.sql` has the same SQL).
 
-To run as a single production-style process: `npm run build && npm start` (Express serves the built React app on port 5000).
+## Deploy
 
-## Environment variables
+Do it in this order.
 
-| Variable | Required | Description |
-| --- | --- | --- |
-| `DATABASE_URL` | yes | PostgreSQL connection string, e.g. `postgres://postgres:PASSWORD@localhost:5432/hyundai_ai`. |
-| `PGSSL` | hosted DB | `true` when the database requires SSL (Render, Neon, Supabase). |
-| `JWT_SECRET` | yes | Long random string used to sign login tokens. |
-| `ENCRYPTION_KEY` | production | Long random string that encrypts users' saved API keys. Falls back to `JWT_SECRET`. |
-| `LLM_PROVIDER` | no | Who answers chat: `gemini` (default), `openai` or `ollama` (local, no key). |
-| `EMBED_PROVIDER` | no | Who creates search embeddings: `gemini`, `openai` or `ollama`. Defaults to `LLM_PROVIDER`. Changing it requires re-uploading brochures. |
-| `GEMINI_API_KEY` / `OPENAI_API_KEY` | for that provider | API key. Never commit it. |
-| `OLLAMA_URL` | ollama | Default `http://localhost:11434`. |
-| `CHAT_MODEL`, `EMBED_MODEL`, `TOP_K` | no | Override models / number of retrieved chunks (default 8). |
+### 1. Database on Neon
 
-## Deploy (Vercel + Render + Neon, all free)
+1. Create a free project at [neon.tech](https://neon.tech) (pick a region close to your Render region).
+2. Copy the connection string (`postgresql://…?sslmode=require`).
 
-The app is split into three free pieces:
+### 2. Backend on Render
 
-| Piece | Service | Notes |
-| --- | --- | --- |
-| Database | **Neon** (PostgreSQL) | Create a project, copy the connection string. Tables are created automatically on first backend start (or run `backend/db/schema.sql`). |
-| Backend | **Render** web service (`render.yaml`, root dir `backend`) | Env vars: `DATABASE_URL`, `PGSSL=true`, `JWT_SECRET`, `ENCRYPTION_KEY`, `GEMINI_API_KEY`, `CORS_ORIGIN` (the Vercel URL). Free plan sleeps when idle (first request ~30 s). |
-| Frontend | **Vercel** (root dir `frontend`, Vite preset) | Env var: `VITE_API_URL` = the Render backend URL. |
+1. At [render.com](https://render.com) choose **New → Blueprint** and select this repo (it reads `render.yaml`), or **New → Web Service** with root directory `backend`, build `npm install`, start `npm start`.
+2. Set these environment variables:
 
-Order: Neon → Render (get its URL) → Vercel (set `VITE_API_URL`) → back to Render and set `CORS_ORIGIN` to the Vercel URL.
+| Variable | Value |
+| --- | --- |
+| `DATABASE_URL` | The Neon connection string |
+| `PGSSL` | `true` |
+| `GEMINI_API_KEY` | Your Gemini key (the shared demo key) |
+| `JWT_SECRET` | Long random string (Render can generate it) |
+| `ENCRYPTION_KEY` | Long random string for encrypting users' saved keys (Render can generate it) |
+| `CORS_ORIGIN` | Your Vercel URL, e.g. `https://hyundai-ai-assistant-beta.vercel.app` (no trailing slash) |
 
-Uploaded PDFs are stored inside PostgreSQL (`documents.file_data`, bytea), not on the server disk, so they survive restarts and redeploys; both "View" and chat keep working.
+3. After it is live, open `https://<your-backend>.onrender.com/api/health`. It should return `"ok":true`.
 
-## Settings: bring your own API key
+### 3. Frontend on Vercel
 
-Each user can open **Settings** and save their own Gemini or OpenAI key. The key is verified with one tiny API call, then stored **AES-256-GCM encrypted** (`ENCRYPTION_KEY`) in PostgreSQL; the API only ever returns the last 4 characters. A user's saved key takes priority; if they have none, the server's `.env` key is used as a fallback. So reviewers can either use the deployed demo directly or plug in their own key. Use HTTPS in production (Render provides it).
+1. At [vercel.com](https://vercel.com) choose **Add New → Project** and import this repo.
+2. Set **Root Directory** to `frontend` (Vite is detected automatically).
+3. Add the environment variable `VITE_API_URL` = your Render backend URL (no trailing slash).
+4. Deploy, then put the resulting Vercel URL into `CORS_ORIGIN` on Render.
 
-## Using the assistant
+Every push to `main` redeploys both Render and Vercel automatically.
 
-1. Create an account and sign in.
-2. Download the official brochures from hyundai.com/in (Alcazar, Creta, i20, Aura) and upload them. The vehicle model is detected from the file name / content, or pick it manually in the dropdown.
-3. Wait for the status to show **Ready**, then ask, for example:
-   - "List all the key features of the Hyundai Alcazar."
-   - "Compare the Alcazar and the Creta on engine, safety, comfort and technology."
-   - "Compare the different variants of the Alcazar."
-   - "I mostly drive in the city with a small family. Should I pick the i20 or the Aura?"
-   - Something the brochure cannot answer (e.g. "What is the on-road price in Hyderabad?") to see the "not available" behaviour.
+## Environment variables (backend)
+
+| Variable | Description |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL connection string. |
+| `PGSSL` | `true` for hosted databases such as Neon. |
+| `JWT_SECRET` | Signs login tokens. |
+| `ENCRYPTION_KEY` | Encrypts saved API keys (falls back to `JWT_SECRET`). |
+| `LLM_PROVIDER` | `gemini` (default), `openai` or `ollama`. |
+| `GEMINI_API_KEY` / `OPENAI_API_KEY` | Shared server key, used when a user has not saved their own. |
+| `CORS_ORIGIN` | Frontend URL(s), comma separated. Needed when the frontend is on another domain. |
+| `EMBED_PROVIDER`, `CHAT_MODEL`, `EMBED_MODEL`, `OLLAMA_URL`, `TOP_K` | Optional overrides. See `backend/.env.example`. |
+
+Frontend: `VITE_API_URL` (only when the frontend and backend are on different domains).
+
+## How it works
+
+1. **Upload:** the PDF is saved in PostgreSQL. The server extracts the text page by page and splits it into overlapping chunks.
+2. **Index:** each chunk is embedded with the AI provider and stored in PostgreSQL as a vector (`real[]`, no extension needed).
+3. **Ask:** the question is embedded, the most similar chunks are found with cosine similarity (balanced across models for comparison questions), and the LLM answers using only those chunks with `[S#]` citations.
+
+## Try these questions
+
+- List all key features of the Hyundai Alcazar.
+- Compare the Alcazar and the Creta on engine, safety, comfort and technology.
+- Compare the different variants of the Alcazar.
+- I drive mostly in the city with a small family. Should I pick the i20 or the Aura?
+- What is the on-road price in Hyderabad? (not in the brochures, so the assistant says so)
 
 ## Project layout
 
 ```
-frontend/   React app (components: AuthPage, Documents, Chat)
-backend/    Express API (routes, models, services: ingest, llm, rag)
-render.yaml   One-click deploy blueprint
+frontend/   React + Vite app
+backend/    Express API (routes, services for ingest, llm, rag), db/schema.sql
+render.yaml Render blueprint for the backend
 ```
 
-## Limitations and next steps
+## Limitations
 
-- Scanned (image-only) PDFs are rejected because there is no OCR step; brochures with selectable text work best.
-- Spec tables in brochures sometimes extract as plain text, so very complex multi-column tables may lose their layout. Retrieval still returns the numbers; answers cite the page so they can be verified.
-- Possible upgrades: pgvector for very large corpora, streaming responses, OCR fallback.
+- Scanned (image-only) PDFs are rejected because there is no OCR step.
+- Complex multi-column spec tables can lose their layout when the text is extracted. Answers cite the page so they can be verified.
+- Free AI tiers have daily limits. When the shared key is exhausted, users add their own key in Settings.
