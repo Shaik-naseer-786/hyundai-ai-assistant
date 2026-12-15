@@ -70,6 +70,9 @@ export function friendlyAiError(e, ai, { both = false } = {}) {
       ? make(400, 'BAD_KEY', 'Your API key was rejected by the provider. Check it in Settings.')
       : make(503, 'SERVER_QUOTA', 'The shared demo key is not working right now. Please add your own API key to continue.');
   }
+  if (e?.status >= 500 && e?.status <= 599) {
+    return make(503, 'AI_UNAVAILABLE', 'The AI service is busy right now (high demand on the provider side). Please try again in a few seconds.');
+  }
   if (e?.name === 'TimeoutError' || e?.name === 'AbortError' || /fetch failed|ECONN|ENOTFOUND|network/i.test(e?.message || '')) {
     return make(503, 'AI_UNAVAILABLE', 'The AI service did not respond in time. Please try again in a moment.');
   }

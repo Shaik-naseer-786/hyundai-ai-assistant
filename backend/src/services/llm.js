@@ -149,12 +149,11 @@ export async function chat(system, history, ai = serverAI()) {
       break;
     } catch (e) {
       lastErr = e;
-      // only move to the next model when this one is gone / unavailable
-      if (![404, 400].includes(e.status) && !e.daily) throw e;
+      // try the next model when this one is gone, busy (5xx), rate limited or out of quota; a rejected key (401/403) will fail on every model
+      if ([401, 403].includes(e.status)) throw e;
     }
   }
   if (!data) {
-    if (lastErr?.daily) throw Object.assign(new Error('The free daily AI quota is used up. Try again tomorrow, or add your own API key in Settings.'), { status: 429 });
     throw lastErr;
   }
   const parts = data.candidates?.[0]?.content?.parts;
