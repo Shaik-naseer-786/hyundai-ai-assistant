@@ -22,7 +22,10 @@ Free Render services sleep when idle, so the first request after a pause can tak
 - Chat with answers in Markdown (tables, lists), source references `[S1]`, and a "Show sources" panel with model, document, page and snippet.
 - Never invents specs: missing information is reported as not available.
 - **Bring your own key:** open **Settings** to save a Gemini or OpenAI key (stored encrypted, never shown again).
-- **Quota popup:** if the shared demo key runs out of quota, a popup asks the user to add their own key. The app keeps working and nothing crashes.
+- **Quota handling (nothing crashes):**
+  1. A user's own key is used first.
+  2. If it runs out of quota, the app continues with the shared demo key and marks the answer "shared key".
+  3. If the shared key is also out (or the user has no key), a popup explains it: add your own key, wait for the quota to reset, or upgrade your API plan.
 - **Changing the key is safe:** brochures stay indexed. Only switching to a different AI provider triggers an automatic re-index from the stored PDF (no re-upload needed).
 
 ## Run locally

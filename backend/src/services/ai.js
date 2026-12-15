@@ -50,11 +50,17 @@ export async function resolveAI(userId) {
  * code: SERVER_QUOTA (shared demo key is out of quota), USER_QUOTA (the user's own key is),
  *       BAD_KEY, AI_UNAVAILABLE.
  */
-export function friendlyAiError(e, ai) {
+export const isQuotaError = (e) => e?.status === 429 || !!e?.daily;
+
+// both = the user's own key AND the shared default key were both tried and both are out of quota.
+export function friendlyAiError(e, ai, { both = false } = {}) {
   const own = ai?.source === 'user';
   const make = (status, code, message) => Object.assign(new Error(message), { status, code, expose: true });
   if (e?.expose) return e;
-  if (e?.status === 429 || e?.daily) {
+  if (isQuotaError(e) && both) {
+    return make(429, 'ALL_QUOTA', 'Both your API key and the shared demo key have used up their quota. Please wait for the quota to reset, or upgrade your API plan.');
+  }
+  if (isQuotaError(e)) {
     return own
       ? make(429, 'USER_QUOTA', 'Your API key has reached its quota. Wait a little, or use a different key in Settings.')
       : make(429, 'SERVER_QUOTA', 'The shared demo key has reached its free quota. Please add your own API key to continue.');

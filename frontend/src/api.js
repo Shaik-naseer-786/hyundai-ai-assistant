@@ -9,7 +9,7 @@ let onUnauthorized = () => {};
 export const setUnauthorizedHandler = (fn) => (onUnauthorized = fn);
 
 // Called when the AI key/quota is the problem, so the app can show one clear popup instead of a raw error.
-const POPUP_CODES = ['SERVER_QUOTA', 'USER_QUOTA', 'BAD_KEY', 'NO_KEY'];
+const POPUP_CODES = ['SERVER_QUOTA', 'USER_QUOTA', 'ALL_QUOTA', 'BAD_KEY', 'NO_KEY'];
 let onAiProblem = () => {};
 export const setAiProblemHandler = (fn) => (onAiProblem = fn);
 

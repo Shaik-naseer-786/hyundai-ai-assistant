@@ -1,8 +1,8 @@
 import { query } from '../db.js';
 import { config } from '../config.js';
-import { embed, chat } from './llm.js';
+import { embed, chat, embedId } from './llm.js';
 import { detectModelInText, reindexStale } from './ingest.js';
-import { resolveAI, problemOf, friendlyAiError } from './ai.js';
+import { resolveAI, serverAI, problemOf, friendlyAiError, isQuotaError } from './ai.js';
 
 function cosine(a, b) {
   let dot = 0;
@@ -101,12 +101,28 @@ export async function answer(userId, question, history = []) {
     err.status = 503;
     throw err;
   }
+  // If the user's own key is out of quota, quietly continue with the shared default key (when it is usable and
+  // uses the same embedding space as the indexed brochures). Only when both are exhausted do we tell the user.
+  const shared = serverAI();
+  const sharedUsable = ai.source === 'user' && !problemOf(shared);
+  let active = ai;
+  let usedShared = false;
   let chunks;
   let docs;
   try {
-    ({ chunks, docs } = await retrieve(userId, question, history, ai));
+    ({ chunks, docs } = await retrieve(userId, question, history, active));
   } catch (e) {
-    throw friendlyAiError(e, ai);
+    if (isQuotaError(e) && sharedUsable && embedId(shared) === embedId(ai)) {
+      try {
+        active = shared;
+        usedShared = true;
+        ({ chunks, docs } = await retrieve(userId, question, history, active));
+      } catch (e2) {
+        throw friendlyAiError(e2, ai, { both: isQuotaError(e2) });
+      }
+    } else {
+      throw friendlyAiError(e, ai);
+    }
   }
   if (!docs.length) {
     return {
@@ -126,11 +142,21 @@ export async function answer(userId, question, history = []) {
   let content;
   let model;
   try {
-    ({ text: content, model } = await chat(system, msgs, ai));
+    ({ text: content, model } = await chat(system, msgs, active));
   } catch (e) {
-    throw friendlyAiError(e, ai);
+    if (isQuotaError(e) && sharedUsable && !usedShared) {
+      try {
+        usedShared = true;
+        ({ text: content, model } = await chat(system, msgs, shared));
+      } catch (e2) {
+        throw friendlyAiError(e2, ai, { both: isQuotaError(e2) });
+      }
+    } else {
+      throw friendlyAiError(e, ai, { both: isQuotaError(e) && usedShared });
+    }
   }
-  console.log(`Chat answered by ${model} (key: ${ai.source})`);
+  if (usedShared) model = `${model} (shared key, yours is out of quota)`;
+  console.log(`Chat answered by ${model} (key: ${usedShared ? 'server fallback' : active.source})`);
 
   // only return the sources the answer actually cited (fallback: all retrieved)
   const cited = new Set([...content.matchAll(/\[S(\d+)\]/g)].map((m) => Number(m[1])));
