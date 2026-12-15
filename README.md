@@ -99,9 +99,38 @@ Frontend: `VITE_API_URL` (only when the frontend and backend are on different do
 
 ## How it works
 
-1. **Upload:** the PDF is saved in PostgreSQL. The server extracts the text page by page and splits it into overlapping chunks.
-2. **Index:** each chunk is embedded with the AI provider and stored in PostgreSQL as a vector (`real[]`, no extension needed).
-3. **Ask:** the question is embedded, the most similar chunks are found with cosine similarity (balanced across models for comparison questions), and the LLM answers using only those chunks with `[S#]` citations.
+### 1. Register and log in
+
+1. Open the app. You see the sign-in page.
+2. **Register:** enter your name, email and a password (at least 8 characters). Your password is never stored as plain text; it is hashed with bcrypt.
+3. **Log in:** enter your email and password. The server gives you a login token (JWT) that lasts 7 days. The app keeps it in your browser and sends it with every request.
+4. Every page of data (documents, chat, settings) needs this token, so each user only sees their own brochures and chats.
+5. **Sign out** removes the token from your browser.
+
+### 2. Upload brochures
+
+1. Drag and drop one or more PDF files into the **Documents** panel (or click to choose them).
+2. The model name (Alcazar, Creta, i20, Aura) is detected from the file name and content. You can also pick it by hand.
+3. The PDF is saved in the database, and its status shows **Processing**.
+4. In the background the server reads the text page by page, cuts it into small overlapping pieces (chunks), turns each chunk into a number vector (an embedding) and saves it.
+5. When it is done the status changes to **Ready**. If something goes wrong it shows **Failed** with a reason and a **Retry** button.
+
+### 3. Ask a question
+
+1. Your question is turned into a vector in the same way.
+2. The app finds the chunks most similar to your question (cosine similarity). For comparison questions it picks chunks from both models.
+3. Only those chunks are sent to the AI, with strict rules: use only this text, cite sources as `[S1]`, `[S2]`, and say "The uploaded brochures do not provide this information." when the answer is missing.
+4. The answer is shown with tables, lists and a **Show sources** panel (model, document, page, snippet). The model that answered is shown under the answer.
+
+### 4. Use your own API key (optional)
+
+The app works with the shared demo key, but you can add your own key:
+
+1. Click **Settings** (top right).
+2. Choose Gemini or OpenAI and paste your key. Gemini keys are free from [Google AI Studio](https://aistudio.google.com/app/apikey).
+3. The app checks the key with one small call, then saves it **encrypted**. It is never shown again, only the last 4 characters.
+4. From then on your key is used first. If your key runs out of quota, the app continues with the shared demo key. If that is also used up, a popup asks you to wait for the reset, upgrade your plan or use another key.
+5. Changing the key does not delete anything. Your brochures stay ready. Only if you switch to a different AI provider, the brochures are re-indexed automatically in the background (no re-upload).
 
 ## Try these questions
 
