@@ -39,7 +39,7 @@ export default function Settings({ initial, onClose, onChange }) {
   }
 
   async function remove() {
-    if (!window.confirm('Remove your saved API key?')) return;
+    if (!window.confirm('Remove your key and go back to the shared default key?')) return;
     setBusy(true);
     setError('');
     setOk('');
@@ -47,7 +47,13 @@ export default function Settings({ initial, onClose, onChange }) {
       const s = await api.removeKey();
       setState(s);
       onChange(s);
-      setOk(s.reindexing ? `Key removed. ${s.reindexing} brochure(s) are being re-indexed automatically.` : 'Key removed.');
+      setOk(
+        s.reindexing
+          ? `Key removed. Using the shared default key. ${s.reindexing} brochure(s) are being re-indexed automatically.`
+          : s.serverFallback
+            ? 'Key removed. The app now uses the shared default key.'
+            : 'Key removed.'
+      );
     } catch (err) {
       setError(err.message);
     } finally {
@@ -63,8 +69,8 @@ export default function Settings({ initial, onClose, onChange }) {
           <button type="button" className="icon-btn dark" onClick={onClose} aria-label="Close">✕</button>
         </div>
         <p className="muted">
-          The assistant uses your own API key to read brochures and answer questions.
-          {state?.serverFallback && !state?.hasKey && ' The server also has a default key, so this is optional.'}
+          Add your own API key if you like. It is used first. If you have no key, or you remove it, the app uses the shared default key.
+          {state?.hasKey ? ' You are using your own key now.' : state?.serverFallback ? ' You are using the shared default key now.' : ''}
         </p>
 
         <label>
@@ -99,7 +105,7 @@ export default function Settings({ initial, onClose, onChange }) {
 
         <div className="secure">
           Your key is verified, then stored <strong>encrypted</strong> on the server. It is never shown again or sent back to the
-          browser. If you change provider later, re-upload your brochures.
+          browser. Changing the key keeps your brochures. If you switch provider, they are re-indexed automatically.
         </div>
 
         {error && <div className="alert" role="alert">{error}</div>}
@@ -107,7 +113,7 @@ export default function Settings({ initial, onClose, onChange }) {
 
         <div className="modal-actions">
           {state?.hasKey && (
-            <button type="button" className="btn danger" onClick={remove} disabled={busy}>Remove key</button>
+            <button type="button" className="btn danger" onClick={remove} disabled={busy}>Remove my key</button>
           )}
           <span className="spacer" />
           <button type="button" className="btn" onClick={onClose}>Close</button>
