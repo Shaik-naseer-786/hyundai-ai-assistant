@@ -2,8 +2,6 @@
 
 A chat assistant for Hyundai vehicles. You sign in, upload official Hyundai PDF brochures, and ask questions. The answers come **only from the uploaded brochures**, with comparison tables and page-level sources. If the brochures do not have the answer, the assistant says so instead of guessing.
 
-**Live demo:** https://hyundai-ai-assistant-beta.vercel.app
-
 ## What the project does
 
 - Register and log in with email and password.
