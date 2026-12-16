@@ -143,7 +143,7 @@ export async function chat(system, history, ai = serverAI()) {
   let lastErr;
   for (const model of candidates) {
     try {
-      data = await postJson(`${GEMINI}/models/${model}:generateContent`, { 'x-goog-api-key': ai.geminiKey }, body, 'Gemini chat', { attempts: 2, maxWait: 12000, timeout: 90000 });
+      data = await postJson(`${GEMINI}/models/${model}:generateContent`, { 'x-goog-api-key': ai.geminiKey }, body, 'Gemini chat', { attempts: candidates.length > 1 ? 1 : 2, maxWait: 12000, timeout: 60000 });
       workingGeminiModel = model;
       usedModel = data.modelVersion || model;
       break;
@@ -159,4 +159,82 @@ export async function chat(system, history, ai = serverAI()) {
   const parts = data.candidates?.[0]?.content?.parts;
   if (!parts) throw new Error('Model returned no answer (possibly blocked).');
   return { text: parts.map((p) => p.text || '').join(''), model: `gemini/${usedModel}` };
+}
+
+/**
+ * Like chat(), but calls onToken(text) as the answer is produced (Gemini streaming), so the user sees words after ~1 s
+ * instead of waiting for the whole answer. Other providers return the full text in one go.
+ * Errors thrown before the first token behave exactly like chat() errors (so the caller can fall back to another key);
+ * `err.started` is true when text was already sent.
+ */
+export async function chatStream(system, history, ai = serverAI(), onToken = () => {}) {
+  if (ai.provider !== 'gemini') {
+    const r = await chat(system, history, ai);
+    onToken(r.text);
+    return r;
+  }
+  const body = {
+    systemInstruction: { parts: [{ text: system }] },
+    contents: history.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+    generationConfig: { temperature: 0.1 },
+  };
+  const candidates = ai.chatModel
+    ? [ai.chatModel]
+    : [...new Set([workingGeminiModel, ...GEMINI_CHAT_MODELS].filter(Boolean))];
+  let lastErr;
+  for (const model of candidates) {
+    let started = false;
+    try {
+      const res = await fetch(`${GEMINI}/models/${model}:streamGenerateContent?alt=sse`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': ai.geminiKey },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(90000),
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        const err = new Error(`Gemini chat failed (${res.status}): ${text.slice(0, 300)}`);
+        err.status = res.status;
+        err.daily = res.status === 429 && /per\s?day|PerDay|daily/i.test(text);
+        throw err;
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      let full = '';
+      let version = '';
+      const handle = (line) => {
+        if (!line.startsWith('data:')) return;
+        const json = line.slice(5).trim();
+        if (!json || json === '[DONE]') return;
+        const evt = JSON.parse(json);
+        version = evt.modelVersion || version;
+        const piece = (evt.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
+        if (piece) {
+          started = true;
+          full += piece;
+          onToken(piece);
+        }
+      };
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          handle(buf.slice(0, nl).replace(/\r$/, ''));
+          buf = buf.slice(nl + 1);
+        }
+      }
+      if (buf.trim()) handle(buf.trim());
+      if (!full) throw new Error('Model returned no answer (possibly blocked).');
+      workingGeminiModel = model;
+      return { text: full, model: `gemini/${version || model}` };
+    } catch (e) {
+      lastErr = e;
+      e.started = started;
+      if (started || [401, 403].includes(e.status)) throw e;
+    }
+  }
+  throw lastErr;
 }

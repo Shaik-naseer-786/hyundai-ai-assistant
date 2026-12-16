@@ -1,7 +1,8 @@
 import { query } from '../db.js';
 import { config } from '../config.js';
-import { embed, chat, embedId } from './llm.js';
+import { embed, chat, chatStream, embedId } from './llm.js';
 import { detectModelInText, reindexStale } from './ingest.js';
+import { loadChunks } from './chunkCache.js';
 import { resolveAI, serverAI, problemOf, friendlyAiError, isQuotaError } from './ai.js';
 
 function cosine(a, b) {
@@ -28,10 +29,19 @@ Rules:
 
 /** Retrieve the most relevant chunks, making sure every model named in the question is represented. */
 export async function retrieve(userId, question, history = [], ai) {
-  const { rows: readyDocs } = await query(
-    `SELECT id, name, vehicle_model FROM documents WHERE user_id = $1 AND status = 'ready'`,
-    [userId]
-  );
+  // run the independent database checks together instead of one after another
+  const [{ rows: readyDocs }, stale] = await Promise.all([
+    query(`SELECT id, name, vehicle_model FROM documents WHERE user_id = $1 AND status = 'ready'`, [userId]),
+    reindexStale(userId, ai),
+  ]);
+
+  // Documents indexed with another provider/model cannot be searched with this key: re-index them from the stored PDF.
+  const reindexing = () =>
+    Object.assign(
+      new Error('Your AI provider changed, so the brochures are being re-indexed with it (about a minute). Try your question again shortly.'),
+      { status: 409, code: 'REINDEXING', expose: true }
+    );
+  if (stale) throw reindexing();
   if (!readyDocs.length) return { chunks: [], docs: [] };
 
   const docById = new Map(readyDocs.map((d) => [d.id, d]));
@@ -39,28 +49,12 @@ export async function retrieve(userId, question, history = [], ai) {
   const lastUser = [...history].reverse().find((m) => m.role === 'user');
   const retrievalText = lastUser ? `${lastUser.content}\n${question}` : question;
 
-  // Documents indexed with another provider/model cannot be searched with this key: re-index them from the stored PDF.
-  const reindexing = (msg) =>
-    Object.assign(new Error(msg), {
-      status: 409,
-      code: 'REINDEXING',
-      expose: true,
-    });
-  const REINDEX_MSG =
-    'Your AI provider changed, so the brochures are being re-indexed with it (about a minute). Try your question again shortly.';
-  if (await reindexStale(userId, ai)) throw reindexing(REINDEX_MSG);
-
-  const [qVec] = await embed([retrievalText], 'query', ai);
-  const { rows: all } = await query(
-    `SELECT c.id, c.document_id, c.vehicle_model, c.page, c.text, c.embedding
-       FROM chunks c JOIN documents d ON d.id = c.document_id
-      WHERE c.user_id = $1 AND d.status = 'ready'`,
-    [userId]
-  );
+  // embed the question while the chunks load (from memory after the first question)
+  const [[qVec], all] = await Promise.all([embed([retrievalText], 'query', ai), loadChunks(userId)]);
   const usable = all.filter((c) => c.embedding.length === qVec.length);
   if (!usable.length) {
     await reindexStale(userId, ai, { all: true });
-    throw reindexing(REINDEX_MSG);
+    throw reindexing();
   }
   const scored = usable.map((c) => ({ c, score: cosine(qVec, c.embedding) })).sort((a, b) => b.score - a.score);
 
@@ -93,7 +87,7 @@ export async function retrieve(userId, question, history = [], ai) {
   return { chunks, docs: readyDocs.map((d) => ({ ...d, vehicleModel: d.vehicle_model })) };
 }
 
-export async function answer(userId, question, history = []) {
+export async function answer(userId, question, history = [], onToken = null) {
   const ai = await resolveAI(userId);
   const problem = problemOf(ai);
   if (problem) {
@@ -142,12 +136,12 @@ export async function answer(userId, question, history = []) {
   let content;
   let model;
   try {
-    ({ text: content, model } = await chat(system, msgs, active));
+    ({ text: content, model } = onToken ? await chatStream(system, msgs, active, onToken) : await chat(system, msgs, active));
   } catch (e) {
-    if (isQuotaError(e) && sharedUsable && !usedShared) {
+    if (isQuotaError(e) && sharedUsable && !usedShared && !e.started) {
       try {
         usedShared = true;
-        ({ text: content, model } = await chat(system, msgs, shared));
+        ({ text: content, model } = onToken ? await chatStream(system, msgs, shared, onToken) : await chat(system, msgs, shared));
       } catch (e2) {
         throw friendlyAiError(e2, ai, { both: isQuotaError(e2) });
       }

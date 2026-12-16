@@ -5,6 +5,7 @@ import fs from 'fs/promises';
 import { query, isUuid } from '../db.js';
 import { requireAuth } from '../middleware/auth.js';
 import { enqueueProcessing, loadPdfBytes, KNOWN_MODELS } from '../services/ingest.js';
+import { clearChunkCache } from '../services/chunkCache.js';
 import { config } from '../config.js';
 import { resolveAI, problemOf } from '../services/ai.js';
 
@@ -99,6 +100,7 @@ router.post('/:id/reprocess', async (req, res, next) => {
     const doc = await findOwned(req, res);
     if (!doc) return;
     const { rows } = await query(`UPDATE documents SET status='processing', error='' WHERE id=$1 RETURNING ${COLS}`, [doc.id]);
+    clearChunkCache(req.userId);
     enqueueProcessing(doc.id);
     res.json({ document: view(rows[0]) });
   } catch (e) {
@@ -111,6 +113,7 @@ router.delete('/:id', async (req, res, next) => {
     const doc = await findOwned(req, res);
     if (!doc) return;
     await query('DELETE FROM documents WHERE id = $1', [doc.id]); // chunks go with it (ON DELETE CASCADE)
+    clearChunkCache(req.userId);
     if (doc.stored_name !== 'in-db') await fs.unlink(path.join(uploadDir, doc.stored_name)).catch(() => {}); // legacy disk file
     res.json({ ok: true });
   } catch (e) {

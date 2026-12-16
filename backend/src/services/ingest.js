@@ -4,6 +4,7 @@ import { config } from '../config.js';
 import pdfParse from 'pdf-parse/lib/pdf-parse.js';
 import { query, withTransaction } from '../db.js';
 import { embed, embedId } from './llm.js';
+import { clearChunkCache } from './chunkCache.js';
 import { resolveAI, problemOf, friendlyAiError } from './ai.js';
 
 // Hyundai models we recognise. Longer / more specific names first.
@@ -95,10 +96,12 @@ export async function loadPdfBytes(doc) {
 }
 
 export async function processDocument(docId, userModelOverride) {
+  let ownerId;
   try {
     const { rows } = await query('SELECT id, user_id, name, stored_name, file_data FROM documents WHERE id = $1', [docId]);
     const doc = rows[0];
     if (!doc) return;
+    ownerId = doc.user_id;
     const ai = await resolveAI(doc.user_id);
     const problem = problemOf(ai);
     if (problem) throw new Error(problem);
@@ -145,6 +148,8 @@ export async function processDocument(docId, userModelOverride) {
     console.error('Processing failed:', err.message);
     const shown = err.status ? friendlyAiError(err, err.__ai).message : err.message;
     await query(`UPDATE documents SET status='failed', error=$2 WHERE id=$1`, [docId, shown.slice(0, 300)]).catch(() => {});
+  } finally {
+    if (ownerId) clearChunkCache(ownerId);
   }
 }
 
@@ -169,5 +174,6 @@ export async function reindexStale(userId, ai, { all = false } = {}) {
     await query(`UPDATE documents SET status='processing', error='' WHERE id=$1`, [r.id]);
     enqueueProcessing(r.id);
   }
+  if (rows.length) clearChunkCache(userId);
   return rows.length;
 }

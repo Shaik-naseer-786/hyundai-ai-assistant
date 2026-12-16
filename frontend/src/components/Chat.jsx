@@ -65,6 +65,7 @@ export default function Chat({ readyCount, openDocs, aiReady, openSettings }) {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [live, setLive] = useState(''); // answer text while it is still streaming in
   const [error, setError] = useState('');
   const endRef = useRef(null);
   const taRef = useRef(null);
@@ -75,7 +76,7 @@ export default function Chat({ readyCount, openDocs, aiReady, openSettings }) {
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages, busy]);
+  }, [messages, busy, live]);
 
   // grow the textarea with its content, like ChatGPT
   useEffect(() => {
@@ -94,7 +95,7 @@ export default function Chat({ readyCount, openDocs, aiReady, openSettings }) {
     setMessages((m) => [...m, { id: tmpId, role: 'user', content: q }]);
     setBusy(true);
     try {
-      const { message } = await api.ask(q);
+      const message = await api.askStream(q, (t) => setLive((x) => x + t));
       setMessages((m) => [...m, message]);
     } catch (e) {
       // keep the app usable: take the unsent question back into the box so nothing is lost
@@ -102,6 +103,7 @@ export default function Chat({ readyCount, openDocs, aiReady, openSettings }) {
       setInput(q);
       setError(e.message);
     } finally {
+      setLive('');
       setBusy(false);
     }
   }
@@ -146,7 +148,13 @@ export default function Chat({ readyCount, openDocs, aiReady, openSettings }) {
         {busy && (
           <div className="msg bot">
             <span className="avatar">H</span>
-            <div className="bubble typing"><i /><i /><i /></div>
+            {live ? (
+              <div className="bubble">
+                <div className="md"><ReactMarkdown remarkPlugins={[remarkGfm]}>{live}</ReactMarkdown></div>
+              </div>
+            ) : (
+              <div className="bubble typing"><i /><i /><i /></div>
+            )}
           </div>
         )}
         {error && <div className="notice inline" role="alert">{error}</div>}
